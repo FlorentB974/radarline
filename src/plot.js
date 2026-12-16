@@ -22,34 +22,75 @@ import {
 import { drawInspector } from './views.js';
 import { playbackRow, recordedAt } from './playback.js';
 
+const recorded = palette.length - 1;
+
 function playbackFrame() {
   const reference = recordedAt(data.raw, state.t);
   return { reference, rows: runs.map((run) => playbackRow(run, current, reference)) };
 }
 
-function annotation(g, p, label, i, x, y) {
-  const [a, b] = p,
-    clr = palette[i];
-  const width = label.length * 7.2 + 18,
-    left = clamp(x, 9, cam.w - width - 9),
-    top = clamp(y, 9, cam.h - 46);
-  path(
-    g,
-    [
-      [a, b],
-      [clamp(a, left, left + width), top + 13],
-    ],
-    clr + 'b0',
-    1,
-  );
-  g.fillStyle = '#0a151fee';
-  g.strokeStyle = clr + 'aa';
-  g.lineWidth = 1;
-  g.beginPath();
-  g.roundRect(left, top, width, 25, 4);
-  g.fill();
-  g.stroke();
-  text(g, left + width / 2, top + 13, label, clr, 11.6, 620, 'center', true);
+// Prefer the original upper-left / lower-right pair. When runs converge,
+// try the opposite side and the rows just above and below existing labels.
+function labelSlot([x, y], i, width, labels, planes) {
+  const sides = [x - width - 27, x + 27];
+  if (x <= 132 || (i % 2 && x <= cam.w - 138)) sides.reverse();
+  if (cam.w < 450) sides.push(9, cam.w);
+  const rows = i % 2 ? [y + 26, y - 56] : [y - 56, y + 26];
+  rows.push(y - 13);
+  for (const { top } of labels) rows.push(top - 31, top + 31);
+  for (const [, b] of planes) rows.push(b - 43, b + 18);
+  rows.push(55, cam.h - 48);
+  let fallback,
+    clearance = -Infinity;
+  for (const row of rows) {
+    const top = clamp(row, 55, cam.h - 48);
+    const right = cam.w - width - (top < 177 ? 55 : 9);
+    for (const side of sides) {
+      const left = clamp(side, 9, right);
+      if (
+        labels.some(
+          (l) => Math.abs(l.top - top) < 30 && left < l.left + l.width + 5 && left + width + 5 > l.left,
+        )
+      )
+        continue;
+      const slot = { left, top, width };
+      const gap = Math.min(
+        ...planes.map(([a, b]) => Math.max(left - a, a - left - width, top - b, b - top - 25)),
+      );
+      if (gap >= 16) return slot;
+      if (gap > clearance) {
+        fallback = slot;
+        clearance = gap;
+      }
+    }
+  }
+  return fallback;
+}
+
+function drawLabels(g, positions, rows, src) {
+  const labels = [],
+    planes = positions.filter(Boolean);
+  if (state.shown[recorded]) planes.push(src);
+  for (const [i, p] of positions.entries()) {
+    if (!p || p[0] < 0 || p[1] < 0 || p[0] > cam.w || p[1] > cam.h) continue;
+    const label = letters[i] + '  ' + meters(rows[i].err),
+      slot = labelSlot(p, i, label.length * 7.2 + 18, labels, planes);
+    if (!slot) continue;
+    const { left, top, width } = slot;
+    path(g, [p, [clamp(p[0], left, left + width), top + 13]], palette[i] + 'b0', 1);
+    labels.push({ ...slot, label, color: palette[i] });
+  }
+  // Paint text last, above every connector.
+  for (const { left, top, width, label, color } of labels) {
+    g.fillStyle = '#0a151fee';
+    g.strokeStyle = color + 'aa';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.roundRect(left, top, width, 25, 4);
+    g.fill();
+    g.stroke();
+    text(g, left + width / 2, top + 13, label, color, 11.6, 620, 'center', true);
+  }
 }
 function drawMap({ reference: r, rows } = playbackFrame()) {
   if (!$('#route') || !cam.project) return;
@@ -60,10 +101,10 @@ function drawMap({ reference: r, rows } = playbackFrame()) {
     [x, y] = src;
   g.lineCap = 'round';
   g.lineJoin = 'round';
-  if (state.shown[2]) {
+  if (state.shown[recorded]) {
     path(g, [src, ...data.raw.filter((p) => p.t > t).map(xy)], '#d5eaf080', 1.8, [3, 6]);
   }
-  for (const i of [1, 0]) {
+  for (let i = runs.length - 1; i >= 0; i--) {
     if (!state.shown[i]) continue;
     const run = runs[i],
       clr = palette[i];
@@ -103,7 +144,7 @@ function drawMap({ reference: r, rows } = playbackFrame()) {
     }
     g.globalAlpha = 1;
   }
-  if (state.shown[2]) {
+  if (state.shown[recorded]) {
     const pts = data.raw
       .filter((p) => p.t <= t)
       .map(xy)
@@ -112,34 +153,23 @@ function drawMap({ reference: r, rows } = playbackFrame()) {
     path(g, pts, '#f4faf9', 1.5, [3, 6]);
     dot(g, ...pts[0], 4, '#0c1721', '#e8f4ff', 1.8);
   }
-  const positions = rows.map((row) => row.position && xy(row.position));
-  for (const i of [1, 0]) {
+  const positions = rows.map((row, i) => state.shown[i] && row.position && xy(row.position));
+  for (let i = positions.length - 1; i >= 0; i--) {
     const p = positions[i];
-    if (!p || !state.shown[i]) continue;
+    if (!p) continue;
     const [a, b] = p,
       dist = Math.hypot(a - x, b - y);
-    if (state.shown[2] && dist > 18) path(g, [p, src], palette[i] + '86', 1.25, [2, 4]);
+    if (state.shown[recorded] && dist > 18) path(g, [p, src], palette[i] + '86', 1.25, [2, 4]);
     dot(g, ...p, 8, palette[i] + '40');
     dot(g, ...p, 4.6, palette[i], '#09151e', 1.5);
-    if ((!state.shown[2] || dist > 29) && w > 450)
+    if ((!state.shown[recorded] || dist > 29) && w > 450)
       plane(g, a, b, rows[i].position.track, palette[i], 0.86);
   }
-  if (state.shown[2]) {
+  if (state.shown[recorded]) {
     dot(g, x, y, 20, '#c4f5ff15', '#dbf3ff52', 1);
     plane(g, x, y, r.track, '#f6feff', 1.03);
   }
-  for (const i of [0, 1]) {
-    const p = positions[i];
-    if (!p || !state.shown[i]) continue;
-    const [a, b] = p,
-      left = i === 0 ? a > 132 || a > w * 0.7 : a > w - 138;
-    let shift = i === 0 ? -56 : 26;
-    if (b + shift < 55 && i === 0) shift = 22;
-    if (b + shift > h - 48 && i === 1) shift = -60;
-    const label = letters[i] + '  ' + meters(rows[i].err);
-    if (a >= 0 && b >= 0 && a <= w && b <= h)
-      annotation(g, p, label, i, a + (left ? -label.length * 7.2 - 45 : 27), b + shift);
-  }
+  drawLabels(g, positions, rows, src);
   const bx = w - 34,
     by = h - 50;
   if (w > 560) {
@@ -159,7 +189,7 @@ function drawMap({ reference: r, rows } = playbackFrame()) {
   }
 }
 function valueAt(i, j, key) {
-  if (i === 2) return key === 'err' ? null : data.ref[j][key];
+  if (i === recorded) return data.ref[j][key];
   const q = runs[i].rows[j];
   return key === 'err' ? q.err : (q.position?.[key] ?? null);
 }
@@ -171,7 +201,9 @@ function drawSeries(g, w, h, key) {
   const x = (t) => 6 + ((w - 66) * t) / end(),
     H = h - (key === 'track' ? 23 : 7),
     top = 9;
-  const indices = [2, 1, 0].filter((i) => state.shown[i] && (key !== 'err' || i !== 2));
+  const layers = [...runs.keys()];
+  if (key !== 'err') layers.push(recorded);
+  const indices = layers.filter((i) => state.shown[i]).reverse();
   const vals = indices
     .flatMap((i) => data.times.map((_, j) => valueAt(i, j, key)))
     .filter(Number.isFinite);
@@ -252,7 +284,7 @@ function drawSeries(g, w, h, key) {
     let pts = [],
       prev = null;
     const finish = () => {
-      path(g, pts, palette[i], i === 2 ? 1.3 : 1.65, i === 2 ? [4, 4] : []);
+      path(g, pts, palette[i], i === recorded ? 1.3 : 1.65, i === recorded ? [4, 4] : []);
       pts = [];
     };
     for (let j = 0; j < data.times.length; j++) {
@@ -268,7 +300,7 @@ function drawSeries(g, w, h, key) {
     }
     finish();
   }
-  return { x, y, H, indices };
+  return { x, y, H, layers, indices };
 }
 
 // Only the cursor and readings move during playback. Cache the static traces
@@ -293,7 +325,7 @@ function drawPlot(key, frame, advancing) {
   const { x, y, H, indices } = plot,
     cursor = x(state.t);
   const reading = (i) => {
-    if (i === 2) return frame.reference[key];
+    if (i === recorded) return frame.reference[key];
     const row = frame.rows[i];
     return key === 'err' ? row.err : row.position?.[key];
   };
@@ -310,11 +342,10 @@ function drawPlot(key, frame, advancing) {
     const v = reading(i);
     if (v != null) dot(g, cursor, y(v), 3.6, palette[i], '#111b24', 1.3);
   }
-  const readings = [0, 1, 2]
-    .filter((i) => i !== 2 || key !== 'err')
+  const readings = plot.layers
     .map((i) => {
       const v = reading(i);
-      return `<b class="c${i}">${i === 2 ? 'R' : letters[i]} <span>${state.shown[i] && v != null ? (key === 'err' ? meters(v) : key === 'track' ? number(v, 1) + '°' : number(v, 1)) : '—'}</span></b>`;
+      return `<b class="c${i}">${i === recorded ? 'R' : letters[i]} <span>${state.shown[i] && v != null ? (key === 'err' ? meters(v) : key === 'track' ? number(v, 1) + '°' : number(v, 1)) : '—'}</span></b>`;
     })
     .join('');
   if (readings !== plot.readings) {
@@ -324,7 +355,8 @@ function drawPlot(key, frame, advancing) {
 }
 function tick({ advancing = false, sampleChanged = true } = {}) {
   if (state.view === 'C') return;
-  const frame = state.view === 'A' ? playbackFrame() : { reference: ref(), rows: [now(0), now(1)] };
+  const frame =
+    state.view === 'A' ? playbackFrame() : { reference: ref(), rows: runs.map((_, i) => now(i)) };
   if (state.view === 'A') drawMap(frame);
   for (const key of ['err', 'gs', 'track']) drawPlot(key, frame, advancing);
   if ($('#seek')) {
@@ -341,7 +373,7 @@ function tick({ advancing = false, sampleChanged = true } = {}) {
     hud($('#utc'), 'clock', 14, utc(F(), r.t));
     hud($('#gsh'), 'speed', 16, unit(r.gs, 'kt'));
     hud($('#trkh'), 'direction', 15, unit(r.track, '°', 1) + ' TRK');
-    for (const i of [0, 1]) {
+    for (const i of runs.keys()) {
       const v = frame.rows[i],
         el = $('#phase' + i);
       if (el.textContent !== methodName[v.method]) el.textContent = methodName[v.method];

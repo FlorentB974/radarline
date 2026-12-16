@@ -19,8 +19,9 @@ const methodName = {
   neural: 'Neural reconstruction',
   expired: 'Forecast expired',
 };
-const palette = ['#57e1d4', '#ffb258', '#e9f1f8'],
-  letters = ['A', 'B'],
+// Reserve the last layer for the recording even when only two runs are active.
+const palette = ['#57e1d4', '#ffb258', '#ff86a9', '#b6a1ff', '#a6df70', '#e9f1f8'],
+  letters = ['A', 'B', 'C', 'D', 'E'],
   views = ['Simulator', 'Analysis', 'Algorithms'];
 const segments = [
   'New South Wales',
@@ -124,7 +125,7 @@ const state = {
   t: 234,
   speed: 2,
   playing: false,
-  shown: [true, true, true],
+  shown: palette.map(() => true),
   focus: null,
   configs: [],
   tuning: [false, false],
@@ -152,19 +153,40 @@ function resetMap() {
   state.x = state.y = 0;
 }
 function solve(i) {
-  const calculate = (j) => (runs[j] = Simulator.simulate(data, state.configs[j], state.gap));
-  if (i == null) {
-    calculate(0);
-    calculate(1);
-  } else calculate(i);
+  const calculate = (c) => Simulator.simulate(data, c, state.gap);
+  if (i == null) runs = state.configs.map(calculate);
+  else runs[i] = calculate(state.configs[i]);
   align(state.t);
+}
+function addRun() {
+  const i = state.configs.length;
+  if (i >= letters.length) return;
+  const method = Object.keys(methods).find((m) => !state.configs.some((c) => c.method === m));
+  state.configs.push({ ...state.configs[0], method });
+  state.shown[i] = true;
+  state.tuning.push(false);
+  solve(i);
+}
+function compareAll() {
+  const base = state.configs[0];
+  const order = new Set([...state.configs.map((c) => c.method), ...Object.keys(methods)]);
+  state.configs = Array.from(order, (method) => ({ ...base, method }));
+  state.tuning = state.configs.map(() => false);
+  state.shown.fill(true);
+  solve();
+}
+function removeRun(i) {
+  if (runs.length <= 2 || !runs[i]) return;
+  for (const list of [state.configs, state.tuning, runs]) list.splice(i, 1);
+  state.shown.copyWithin(i, i + 1, runs.length + 1);
+  state.shown[runs.length] = true;
 }
 function setup(flight, t) {
   state.flight = flight;
   data = Simulator.prepare(F());
   state.t = t ?? end() * 0.72;
   state.gap = { start: Math.floor(Math.min(120, end() * 0.45)), length: F().gap ? 90 : 0 };
-  state.shown = [true, true, true];
+  state.shown.fill(true);
   resetMap();
   solve();
 }
@@ -213,23 +235,37 @@ function advanced(i) {
 }
 function card(i) {
   const c = state.configs[i];
+  const many = runs.length > 2;
+  const edit = state.tuning[i];
+  const summary =
+    many && !edit ? c.poll + ' s poll · ' + (c.buffer ? c.delay + ' s buffer' : 'No buffer') : 'Tuning';
   return `<section class="run c${i}" id="run${i}"><div class="runname">${badge(i)}
  <label class="select method"><select aria-label="Run ${letters[i]} algorithm" data-method="${i}">${Object.entries(
    methods,
  )
    .map(([k, n]) => opt(k, n, c.method))
    .join('')}</select>${icon('down', 16)}</label>
- ${btn('read' + i, 'info', 'How ' + methods[c.method] + ' works', 'dim')}</div>
+ ${btn('read' + i, 'info', 'How ' + methods[c.method] + ' works', 'dim')}
+ ${many ? btn('remove' + i, 'close', 'Remove run ' + letters[i], 'dim') : ''}</div>
+ ${
+   many && !edit
+     ? ''
+     : `
  ${range(i, 'poll', 'Polling', 2, 60, 1, 's')}
  ${range(i, 'delay', 'Buffer', 0, 300, 1, 's', `<button role="switch" aria-label="Run ${letters[i]} buffering" aria-checked="${c.buffer}" data-do="buffer${i}" class="toggle"></button>`)}
- <div class="runmore"><button class="tuning" aria-expanded="${state.tuning[i]}" data-do="tune${i}">${icon('settings', 15)}Tuning ${icon(state.tuning[i] ? 'minus' : 'plus', 12)}</button>
+ `
+ }
+ <div class="runmore"><button class="tuning" aria-label="Run ${letters[i]} tuning" aria-expanded="${edit}" data-do="tune${i}">${icon('settings', 15)}${summary} ${icon(edit ? 'minus' : 'plus', 12)}</button>
  <span class="phase" id="phase${i}"></span></div>
  ${state.tuning[i] ? advanced(i) : ''}</section>`;
 }
 function panel() {
-  return `<aside class="panel settings"><div class="ph"><h2>${icon('sliders', 18)}Run settings</h2><button data-do="reset" class="tertiary">${icon('replay', 14)}Reset</button></div>
- ${card(0)}${card(1)}
- <div class="pair"><button data-do="clone">${icon('copy', 14)}Copy A to B</button><button data-do="swap">${icon('swap', 15)}Swap runs</button></div>
+  return `<aside class="panel settings ${runs.length > 2 ? 'many' : ''}"><div class="ph"><h2>${icon('sliders', 18)}Run settings</h2>
+ ${runs.length < letters.length ? `<button data-do="add" class="tertiary">${icon('plus', 14)}Add run</button>` : ''}
+ <button data-do="reset" class="tertiary">${icon('replay', 14)}Reset</button></div>
+ ${runs.map((_, i) => card(i)).join('')}
+ <div class="pair"><button data-do="clone">${icon('copy', 14)}Copy A to B</button><button data-do="swap">${icon('swap', 15)}Swap A and B</button></div>
+ <button class="compare-all tertiary" data-do="all">${icon('layers', 15)}Compare all five with A’s settings</button>
  <div class="drop"><div><button class="toggle" role="switch" aria-checked="${state.gap.length > 0}" aria-label="Simulate a signal gap" data-do="gap"></button> Signal outage ${btn('gaphelp', 'info', 'About simulated outages', 'dim')}</div>
  ${state.gap.length ? range('g', 'start', 'Start', 1, Math.max(1, Math.floor(end()) - 1), 1, 's') + range('g', 'length', 'Duration', 1, Math.max(1, Math.min(180, Math.floor(end()))), 1, 's') : ''}</div></aside>`;
 }
@@ -239,15 +275,16 @@ function transport() {
  <span class="total">${duration(end())}</span><label class="select rate"><select id="rate" aria-label="Playback speed">${[0.5, 1, 2, 5, 10, 20].map((n) => opt(n, n + '×', state.speed)).join('')}</select>${icon('down', 14)}</label></div>`;
 }
 function legend() {
-  return [2, 0, 1]
+  const recorded = palette.length - 1;
+  return [recorded, ...runs.keys()]
     .map(
       (i) =>
-        `<button class="legend c${i}" data-layer="${i}" aria-pressed="${state.shown[i]}"><i></i>${i === 2 ? 'Recorded' : 'Run ' + letters[i]}</button>`,
+        `<button class="legend c${i}" data-layer="${i}" title="${i === recorded ? 'Recorded' : methods[runs[i].c.method]}" aria-pressed="${state.shown[i]}"><i></i>${i === recorded ? 'Recorded' : 'Run ' + letters[i]}</button>`,
     )
     .join('');
 }
 function telemetry() {
-  return `<section class="panel signals"><div class="ph"><h2>${icon('monitor', 18)}Telemetry ${btn('trackhelp', 'info', 'About ground speed and heading', 'dim')}</h2><div class="key">${legend()}</div></div>
+  return `<section class="panel signals ${runs.length > 2 ? 'many' : ''}"><div class="ph"><h2>${icon('monitor', 18)}Telemetry ${btn('trackhelp', 'info', 'About ground speed and heading', 'dim')}</h2><div class="key">${legend()}</div></div>
  ${[
    ['err', 'Position error', 'm'],
    ['gs', 'Ground speed', 'kt'],
@@ -261,19 +298,20 @@ function telemetry() {
  </section>`;
 }
 function simulatorView() {
+  const scores = `<section class="panel stats ${runs.length > 2 ? 'many' : ''}" id="scores"></section>`;
   return `<div class="grid"><div class="maincol"><section class="panel workspace">
- <div id="map"><canvas id="land"></canvas><canvas id="route" role="img" aria-label="Recorded flight and two computed tracks"></canvas>
+ <div id="map"><canvas id="land"></canvas><canvas id="route" role="img" aria-label="Recorded flight and ${runs.length} computed tracks"></canvas>
  <div class="hud"><span id="utc"></span><span id="gsh"></span><span id="trkh"></span></div>
  <div class="tools">${btn('expand', 'expand', 'Expand map')}<div>${btn('plus', 'plus', 'Zoom in')}${btn('minus', 'minus', 'Zoom out')}</div>${btn('fit', 'locate', 'Fit flight')}</div>
  <div class="credits"><a target="_blank" rel="noopener" href="https://openfreemap.org/">OpenFreeMap</a> · <a target="_blank" rel="noopener" href="https://openmaptiles.org/">© OpenMapTiles</a> · <a target="_blank" rel="noopener" href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a></div>
- </div>${transport()}</section>${telemetry()}</div>
- <div class="rail">${panel()}<section class="panel stats" id="scores"></section></div></div>`;
+ </div>${transport()}</section>${telemetry()}${runs.length > 2 ? scores : ''}</div>
+ <div class="rail">${panel()}${runs.length === 2 ? scores : ''}</div></div>`;
 }
 function updateScore() {
   const s = $('#scores');
   if (!s) return;
   s.innerHTML = `<div class="ph"><h2>Clip results ${btn('scorehelp', 'info', 'How errors are scored', 'dim')}</h2><button data-view="B" class="tertiary">Analysis ${icon('arrow', 15)}</button></div>
- <div class="scoregrid"><div>Metric</div>${letters.map((v, i) => `<b class="c${i}">Run ${v}</b>`).join('')}
+ <div class="scoregrid" style="--runs:${runs.length}"><div>Metric</div>${runs.map((r, i) => `<b class="c${i}" title="${methods[r.c.method]}">Run ${letters[i]}</b>`).join('')}
  ${[
    ['rmse', 'RMSE'],
    ['p90', 'P90'],
@@ -316,6 +354,9 @@ export {
   ref,
   align,
   resetMap,
+  addRun,
+  removeRun,
+  compareAll,
   solve,
   setup,
   loadCase,

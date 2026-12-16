@@ -97,6 +97,8 @@ test('the simulator paints a new aircraft position on every animation frame betw
       { get: (target, key) => target[key] ?? noop },
     );
     return {
+      ownerDocument: { defaultView: context.window },
+      addEventListener: noop,
       getBoundingClientRect: () => ({ width: 810, height: 430 }),
       getContext: () => ctx,
       style: { setProperty: noop },

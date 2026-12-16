@@ -28,8 +28,11 @@ import { sweepPanel } from './sweep.js';
 import { resourcePanel } from './resource-panel.js';
 import { methodFiles, sourceView } from './source.js';
 
+function tableRows(rows) {
+  return rows.map((row) => '<tr>' + row.map((x) => '<td>' + x + '</td>').join('') + '</tr>').join('');
+}
 function table(head, rows) {
-  return `<div class="tablewrap"><table><thead><tr>${head.map((h) => '<th>' + h + '</th>').join('')}</tr></thead><tbody>${rows.map((row) => '<tr>' + row.map((x) => '<td>' + x + '</td>').join('') + '</tr>').join('')}</tbody></table></div>`;
+  return `<div class="tablewrap"><table><thead><tr>${head.map((h) => '<th>' + h + '</th>').join('')}</tr></thead><tbody>${tableRows(rows)}</tbody></table></div>`;
 }
 function rowOf(title, fn) {
   return [title, ...runs.map((run, i) => fn(run, i))];
@@ -38,8 +41,9 @@ function headOf() {
   return ['Measure', ...runs.map((r, i) => badge(i) + ' ' + methods[r.c.method])];
 }
 function compareTable() {
-  const common = runs[0].tests.filter((p, j) => p.position && runs[1].tests[j].position).map((p) => p.t);
-  const paired = runs.map((r) => Simulator.stats(r.tests.filter((p) => common.includes(p.t))));
+  // All runs share the same withheld timestamps, even when an estimate expires.
+  const common = runs[0].tests.flatMap((_, j) => (runs.every((r) => r.tests[j].position) ? [j] : []));
+  const paired = runs.map((r) => Simulator.stats(common.map((j) => r.tests[j])));
   return table(headOf(), [
     rowOf('Polling / delay', (r) => r.c.poll + ' s / ' + r.delay + ' s'),
     rowOf('Unique / repeated fixes', (r) => r.fixes.length + ' / ' + r.repeated),
@@ -57,22 +61,23 @@ function compareTable() {
 function drawInspector() {
   const el = $('#inspector');
   if (!el) return;
-  el.innerHTML = `<div class="ph"><h2>At ${duration(ref().t)}</h2><span class="mono subtle">${utc(F(), ref().t)}</span></div>${referenceRow()}
- ${table(headOf(), [
-   rowOf('Reports through', (r) => duration(ref().t + r.delay)),
-   rowOf('Last preceding fix', (_, i) => unit(now(i).a.t, 's', 1)),
-   rowOf('Age at cursor', (_, i) => unit(now(i).t - now(i).a.t, 's', 1)),
-   rowOf('Next fix available', (_, i) => (now(i).b ? unit(now(i).b.t, 's', 1) : '—')),
-   rowOf('Estimator used', (_, i) => methodName[now(i).method]),
-   rowOf('Position error', (_, i) => meters(now(i).err)),
-   rowOf('Ground speed', (_, i) => unit(now(i).position?.gs, 'kt', 1)),
-   rowOf('Track over ground', (_, i) => unit(now(i).position?.track, '°', 1)),
-   rowOf('IMM turn probability', (_, i) => unit(100 * now(i).position?.turnProb, '%', 1)),
-   rowOf('IMM uncertainty', (_, i) => meters(now(i).position?.uncertaintyMeters)),
- ])}`;
-}
-function referenceRow() {
-  return `<div class="insref">Recorded <b>${unit(ref().gs, 'kt', 1)}</b> <b>${unit(ref().track, '°', 1)}</b> <span>${ref().test ? 'Withheld fix' : ref().test === false ? 'Recorded fix' : 'Interpolated'}</span></div>`;
+  // Keep the horizontal scroll container intact while the playhead advances.
+  el.querySelector('h2').textContent = 'At ' + duration(ref().t);
+  el.querySelector('time').textContent = utc(F(), ref().t);
+  el.querySelector('.insref').innerHTML =
+    `Recorded <b>${unit(ref().gs, 'kt', 1)}</b> <b>${unit(ref().track, '°', 1)}</b> <span>${ref().test ? 'Withheld fix' : ref().test === false ? 'Recorded fix' : 'Interpolated'}</span>`;
+  el.querySelector('tbody').innerHTML = tableRows([
+    rowOf('Reports through', (r) => duration(ref().t + r.delay)),
+    rowOf('Last preceding fix', (_, i) => unit(now(i).a.t, 's', 1)),
+    rowOf('Age at cursor', (_, i) => unit(now(i).t - now(i).a.t, 's', 1)),
+    rowOf('Next fix available', (_, i) => (now(i).b ? unit(now(i).b.t, 's', 1) : '—')),
+    rowOf('Estimator used', (_, i) => methodName[now(i).method]),
+    rowOf('Position error', (_, i) => meters(now(i).err)),
+    rowOf('Ground speed', (_, i) => unit(now(i).position?.gs, 'kt', 1)),
+    rowOf('Track over ground', (_, i) => unit(now(i).position?.track, '°', 1)),
+    rowOf('IMM turn probability', (_, i) => unit(100 * now(i).position?.turnProb, '%', 1)),
+    rowOf('IMM uncertainty', (_, i) => meters(now(i).position?.uncertaintyMeters)),
+  ]);
 }
 function archive() {
   const m = state.metric,
@@ -113,8 +118,9 @@ function archive() {
 }
 function analysisView() {
   return `<div class="between pageTitle"><h1>Run analysis</h1><button class="softbtn" data-view="A">${icon('settings', 15)}Edit settings</button></div>
- <div class="analysis"><div class="maincol"><section class="panel"><div id="inspector"></div>${transport()}</section>${telemetry()}<section class="panel" id="sweep">${sweepPanel()}</section></div>
- <div class="maincol"><section class="panel"><div class="ph"><h2>Whole clip</h2><button class="tertiary" data-do="scorehelp">About scores ${icon('info', 15)}</button></div>${compareTable()}<p class="hint note">Paired RMSE uses only timestamps where both trackers returned a position. Other scores use each tracker’s available estimates.</p></section>
+ <div class="analysis${runs.length > 2 ? ' multi' : ''}${runs.length > 3 ? ' wide' : ''}" style="--runs:${runs.length}">
+ <div class="maincol"><section class="panel run-table"><div id="inspector"><div class="ph"><h2></h2><time class="mono subtle"></time></div><div class="insref"></div>${table(headOf(), [])}</div>${transport()}</section>${telemetry()}<section class="panel" id="sweep">${sweepPanel()}</section></div>
+ <div class="maincol"><section class="panel run-table"><div class="ph"><h2>Whole clip</h2><button class="tertiary" data-do="scorehelp">About scores ${icon('info', 15)}</button></div>${compareTable()}<p class="hint note">Paired RMSE uses only timestamps where every run returned a position. Other scores use each run’s available estimates.</p></section>
  ${resourcePanel(table)}
  <section class="panel" id="archive">${archive()}</section></div></div>`;
 }
@@ -167,8 +173,8 @@ function algorithmsView() {
        `<button class="${k === id ? 'chosen' : ''}" data-guide="${id}"><span>0${i + 1}</span>${methods[id]}${icon('right', 14)}</button>`,
    )
    .join('')}
- <p class="hint">Load a method into either run to test it on ${F().name}. Your existing polling and buffer settings stay in place.</p><button class="sourceLink" data-source="index.js">${icon('code', 16)} Browse all source files</button></aside>
- <article class="panel"><div class="between"><h2>${m.title}</h2><div class="use">${[0, 1].map((i) => `<button data-use="${i}" class="outline c${i}">Use in ${badge(i)}</button>`).join('')}</div></div>
+ <p class="hint">Load a method into any run to test it on ${F().name}. Your existing polling and buffer settings stay in place.</p><button class="sourceLink" data-source="index.js">${icon('code', 16)} Browse all source files</button></aside>
+ <article class="panel"><div class="between"><h2>${m.title}</h2><div class="use">Use in ${state.configs.map((_, i) => `<button data-use="${i}" aria-label="Use in run ${letters[i]}" class="outline c${i}">${badge(i)}</button>`).join('')}</div></div>
  <p class="lead">${m.lead}</p><button class="readCode" data-source="${methodFiles[k]}">${icon('code')} View source <code>${methodFiles[k]}</code></button>${diagram(k)}
  <div class="math"><div class="eq">${m.equation}</div><p>${m.terms}</p></div>
  <div class="steps">${m.steps.map((s, i) => `<section><span>0${i + 1}</span><div><h4>${s.name}</h4><p>${s.body}</p></div></section>`).join('')}</div>
@@ -192,13 +198,13 @@ function listFlights() {
 function listCases() {
   modal(
     'Choose an experiment',
-    `<p>Load a recording with two preset configurations. You can change either run afterwards.</p><div class="list">${scenarios.map(([title, detail], i) => `<button data-case="${i}"><b class="mono">0${i + 1}</b><span>${title}<small>${detail}</small></span>${icon('right')}</button>`).join('')}</div>`,
+    `<p>Load a recording with preset runs. You can adjust the settings or add more runs afterwards.</p><div class="list">${scenarios.map(([title, detail], i) => `<button data-case="${i}"><b class="mono">0${i + 1}</b><span>${title}<small>${detail}</small></span>${icon('right')}</button>`).join('')}</div>`,
   );
 }
 const explanations = {
   scorehelp: [
     'How scores work',
-    `<p>Every fourth recorded position, starting with the third and excluding the endpoints, stays hidden from both trackers. Both runs are scored at those exact times. The cursor interpolates the recording between fixes for display.</p><h3>Distance and coverage</h3><p>Horizontal error is the local distance from the recorded position. Median is the middle error. P90 contains 90% of the scored errors. Root mean square error (RMSE) gives large misses extra weight. Coverage counts the reference times when an estimate was available. Open Analysis for a paired comparison.</p><p>The number of test points on one short flight is small. The archived benchmarks use the larger historical evaluation with its own scheduling and scoring rules.</p>`,
+    `<p>Every fourth recorded position, starting with the third and excluding the endpoints, stays hidden from all trackers. Each run is scored at those exact times. The cursor interpolates the recording between fixes for display.</p><h3>Distance and coverage</h3><p>Horizontal error is the local distance from the recorded position. Median is the middle error. P90 contains 90% of the scored errors. Root mean square error (RMSE) gives large misses extra weight. Coverage counts the reference times when an estimate was available. Open Analysis for a paired comparison.</p><p>The number of test points on one short flight is small. The archived benchmarks use the larger historical evaluation with its own scheduling and scoring rules.</p>`,
   ],
   trackhelp: [
     'Speed and direction',
@@ -206,12 +212,12 @@ const explanations = {
   ],
   gaphelp: [
     'Simulate missing polls',
-    `<p>Both runs skip every poll from the selected start up to, but excluding, the end of the outage. The source recording keeps moving. A report after the gap may arrive in time for a buffered run.</p><p>When the time since the last fix exceeds Max forecast and there is no usable future fix, the estimate expires. Unavailable positions are excluded from the error score and reduce coverage.</p>`,
+    `<p>All runs skip every poll from the selected start up to, but excluding, the end of the outage. The source recording keeps moving. A report after the gap may arrive in time for a buffered run.</p><p>When the time since the last fix exceeds Max forecast and there is no usable future fix, the estimate expires. Unavailable positions are excluded from the error score and reduce coverage.</p>`,
   ],
   sources: [
     'Data and methods',
     `<h3>Replay inputs</h3><p>Seven Australian tracks from the <a href="https://github.com/adsblol/globe_history_2026/releases/tag/v2026.12.11-planes-readsb-prod-0" target="_blank" rel="noopener">ADSB.lol archive</a> for 11 December 2026 UTC. Each poll returns the most recent input position. Repeated timestamps add no movement history. Hollow circles show the sampled fixes, and dotted jumps mark corrections.</p>
- <h3>Two different clocks</h3><p>Polling controls how often a run requests a position. A buffer of B seconds lets it use reports received through flight time t + B. The two runs share a flight clock, even when one would arrive later. Reports end with the clip. Extra delay beyond the last useful report may have no effect.</p>
+ <h3>Two different clocks</h3><p>Polling controls how often a run requests a position. A buffer of B seconds lets it use reports received through flight time t + B. All runs share one flight clock, even when their delays differ. Reports end with the clip. Extra delay beyond the last useful report may have no effect.</p>
  <h3>Simulation and benchmarks</h3><p>The browser computes direct estimates with the filter and trained network kernels. The historical benchmarks also include immutable waypoints and scheduling, which can change error. The networks use fixed weights learned from historical flights, including separate Australian aircraft on 10 December. Nothing trains while you experiment.</p>
  <h3>Live capture</h3><p>The website uses <a href="https://avioadsb.org/docs/api" target="_blank" rel="noopener">AvioADSB</a> for personal use, education and research. The local receiver uses the <a href="https://www.adsb.lol/docs/open-data/api/" target="_blank" rel="noopener">ADSB.lol API</a>. Imported captures are resampled by fix time. Polling faster than the capture cadence repeats positions. Timing changes in the simulator never increase network traffic.</p>
  <h3>Source</h3><p><a target="_blank" rel="noopener" href="https://github.com/FlorentB974/radarline/tree/main/algorithms">Radarline algorithms on GitHub</a></p><h3>Attribution</h3><p>Website live data: <a href="https://avioadsb.org" target="_blank" rel="noopener">AvioADSB</a> (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>), filtered and resampled. Recordings and local receiver data © ADSB.lol. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, via OpenFreeMap and OpenMapTiles. Bundled data extracts are included under ODbL 1.0. DM Sans uses the SIL Open Font License.</p>`,

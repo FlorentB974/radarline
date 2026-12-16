@@ -23,6 +23,33 @@
 .tablewrap {
   overflow-x: auto;
 }
+.analysis.wide {
+  align-items: start;
+}
+.analysis.wide .maincol {
+  display: contents;
+}
+.analysis.wide .run-table,
+.analysis.wide .signals,
+.analysis.wide #sweep {
+  grid-column: 1 / -1;
+}
+.analysis.multi .run-table table {
+  min-width: calc(124px + var(--runs) * 128px);
+  table-layout: fixed;
+  white-space: normal;
+}
+.analysis.multi .run-table :is(th, td) {
+  padding: 10px 8px;
+  font-size: 12px;
+}
+.analysis.multi .run-table :is(th, td):first-child {
+  width: 124px;
+  position: sticky;
+  left: 0;
+  padding-left: 12px;
+  background: #141f2b;
+}
 table {
   width: 100%;
   border-collapse: collapse;
@@ -215,11 +242,14 @@ details table {
 }
 .use {
   display: flex;
-  gap: 9px;
-  flex-shrink: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
 }
 .use button {
-  padding: 6px 10px;
+  padding: 6px;
 }
 .use .badge {
   width: 19px;
@@ -449,7 +479,7 @@ dialog h3 + p {
     padding: 11px 9px;
   }
   .analysis .badge {
-    display: block;
+    display: grid;
     margin: 0 0 3px auto;
   }
   .docs {
@@ -855,7 +885,7 @@ dialog h3 + p {
   .legend i {
     width: 10px;
   }
-  .legend:not(.c2) i:after {
+  .legend:not(.c5) i:after {
     left: 2px;
   }
   .signals h2 > svg {
@@ -889,7 +919,7 @@ dialog h3 + p {
     padding-right: 12px;
   }
   .analysis .badge {
-    display: block;
+    display: grid;
     margin: 0 0 3px auto;
   }
   .archivebody {
@@ -1040,7 +1070,7 @@ dialog h3 + p {
   border-bottom: 1px solid #22313b;
   width: 100%;
   display: grid;
-  grid-template-columns: 60px 1fr 1fr;
+  grid-template-columns: 60px repeat(var(--runs), minmax(0, 1fr));
   gap: 14px;
   font: 12px var(--mono);
   padding: 10px 6px;
@@ -1087,19 +1117,53 @@ dialog h3 + p {
 button.srow:hover {
   background: #1a2a36;
 }
-.srow span:first-child {
+.srow > span:first-child {
   color: var(--muted);
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--panel);
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+button.srow:hover > span:first-child {
+  background: #1a2a36;
+}
+.srow b.sweepvalue {
+  min-width: 67px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.multi .srow {
+  min-width: calc(60px + var(--runs) * 116px);
+  gap: 8px;
+  font-size: 11px;
+}
+.multi .srow > span:not(:first-child) {
+  position: relative;
+  padding-bottom: 7px;
+  gap: 4px;
+}
+.multi .srow .band {
+  width: 100%;
+  height: 3px;
+  position: absolute;
+  bottom: 0;
+}
+.multi .srow b.sweepvalue {
+  min-width: 0;
 }
 @media (max-width: 620px) {
   #sweep-body {
     padding: 12px;
   }
   .srow {
-    grid-template-columns: 46px 1fr 1fr;
+    grid-template-columns: 46px repeat(var(--runs), minmax(0, 1fr));
     gap: 8px;
     font-size: 11px;
   }
-  .srow span:not(:first-child) {
+  .srow > span:not(:first-child) {
     gap: 4px;
     position: relative;
     padding-bottom: 7px;
@@ -1110,18 +1174,11 @@ button.srow:hover {
     position: absolute;
     bottom: 0;
   }
-  #sweep .ph h2 {
-    font-size: 14px;
-  }
-}
-.srow b.sweepvalue {
-  min-width: 67px;
-  font-weight: 500;
-  color: var(--ink);
-}
-@media (max-width: 620px) {
   .srow b.sweepvalue {
     min-width: 0;
+  }
+  #sweep .ph h2 {
+    font-size: 14px;
   }
 }
 @media (max-width: 385px) {

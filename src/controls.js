@@ -20,8 +20,12 @@ import {
   simulatorView,
   align,
   solve,
+  addRun,
+  removeRun,
+  compareAll,
   resetMap,
 } from './app.js';
+import { attachPan } from './pan.js';
 import { buildMap, setTiles } from './map.js';
 import { tick, chartX, drawMap } from './plot.js';
 import {
@@ -103,22 +107,11 @@ function render() {
         }
       };
     });
-    if ($('#route')) {
-      const el = $('#route');
-      let base;
-      el.onpointerdown = (e) => {
-        el.setPointerCapture(e.pointerId);
-        base = [e.clientX - state.x, e.clientY - state.y];
-      };
-      el.onpointermove = (e) => {
-        if (el.hasPointerCapture(e.pointerId)) {
-          state.x = e.clientX - base[0];
-          state.y = e.clientY - base[1];
-          buildMap();
-          drawMap();
-        }
-      };
-    }
+    if ($('#map'))
+      attachPan($('#map'), state, () => {
+        buildMap();
+        drawMap();
+      });
     updateView();
   }
 }
@@ -160,13 +153,14 @@ function importCapture(f) {
 function flush() {
   if (!job) return;
   cancelAnimationFrame(frameId);
+  if (job.has('g')) solve();
+  else for (const i of job) solve(+i);
   job = null;
-  solve();
   updateView();
 }
-function schedule() {
-  if (job) return;
-  job = true;
+function schedule(id) {
+  if (job) return job.add(id);
+  job = new Set([id]);
   frameId = requestAnimationFrame(flush);
 }
 function valueChanged(el) {
@@ -186,7 +180,7 @@ function valueChanged(el) {
     input.value = c[key];
     input.style.setProperty('--fill', ((val - el.min) / (el.max - el.min)) * 100 + '%');
   });
-  schedule();
+  schedule(id);
 }
 function applyGuide() {
   const k = state.method;
@@ -210,7 +204,7 @@ function applyGuide() {
   state.configs = [a, b];
   state.tuning = [k === 'buffer' || k === 'imm', k === 'buffer' || k === 'imm'];
   state.gap.length = 0;
-  state.shown = [true, true, true];
+  state.shown.fill(true);
   resetMap();
   solve();
   change('A');
@@ -247,7 +241,7 @@ function download() {
     'track_deg',
     'error_m',
   ];
-  const columns = [...header, ...letters.flatMap((l) => names.map((n) => l + '_' + n))];
+  const columns = [...header, ...runs.flatMap((_, i) => names.map((n) => letters[i] + '_' + n))];
   if (avio) columns.push('data_source', 'license', 'modifications');
   const csv = [columns];
   data.ref.forEach((p, j) =>
@@ -395,6 +389,10 @@ function clicked(e) {
   }
   const i = Number(a.at(-1)),
     c = state.configs[i];
+  if (a.startsWith('remove')) {
+    removeRun(i);
+    return render();
+  }
   if (a.startsWith('read')) {
     state.method = c.method;
     state.sourceFile = null;
@@ -447,16 +445,20 @@ function clicked(e) {
       return zoom(1);
     case 'expand':
       return expand();
+    case 'add':
+      addRun();
+      return render();
+    case 'all':
+      compareAll();
+      return render();
     case 'clone':
       state.configs[1] = { ...state.configs[0] };
       state.shown[1] = true;
       solve(1);
       return render();
     case 'swap':
-      state.configs.reverse();
-      state.shown = [state.shown[1], state.shown[0], state.shown[2]];
-      state.tuning.reverse();
-      runs.reverse();
+      for (const list of [state.configs, state.shown, state.tuning, runs])
+        [list[0], list[1]] = [list[1], list[0]];
       return render();
     case 'gap':
       state.gap.length = state.gap.length ? 0 : Math.min(60, Math.floor(end() * 0.35) || 1);
@@ -490,6 +492,7 @@ async function initialise() {
       flush();
       const i = +el.dataset.method;
       state.configs[i].method = el.value;
+      $('[data-layer="' + i + '"]').title = methods[el.value];
       solve(i);
       $('#run' + i).outerHTML = card(i);
       updateView();
