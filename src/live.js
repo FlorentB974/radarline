@@ -1,20 +1,34 @@
 import { DATA, projectFlight } from './models.js';
 import { modal } from './views.js';
+import { normalizeFeed } from './feed.js';
+
+const browserFeed = 'https://avioadsb.org/v1/point/-33.95/151.17/60';
+const pollMs = 11000;
+const minimum = 6;
+// Reopening the dialog or reconnecting must not bypass the feed's cooldown.
+let nextAllowed = 0;
 
 // All live state belongs to this dialog. Importing copies a single track only.
 function openLive(importCapture) {
   modal('Sydney live capture', '<div id="capture"></div>');
   const root = document.getElementById('capture');
   const dialog = document.getElementById('dialog');
-  const local = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
+  const local = document.body.hasAttribute('data-receiver');
   const tracks = new Map();
+  const ids = new Map();
+  function identify(hex) {
+    if (!ids.has(hex)) ids.set(hex, (ids.size + 1).toString(16).padStart(2, '0'));
+    return ids.get(hex);
+  }
   let current,
+    pinned = false,
     counter = 0,
     session,
     timer,
+    countdown,
+    due,
     feedTime,
     error = '',
-    saved = true,
     retries = 0;
   const clock = (t) => new Date(t * 1000).toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
   const metres = (d) => Math.round(d).toLocaleString('en-AU') + ' m';
@@ -24,23 +38,20 @@ function openLive(importCapture) {
   ];
   const distance = (a, b) => Math.hypot(...xy(a, b));
   const active = () => tracks.get(current);
-  function intake(data, snapshot = false) {
+  function intake(data) {
     if (
       !Number.isFinite(data.now) ||
       data.now < 1e12 ||
       data.now > 1e13 ||
-      !Array.isArray(data.aircraft)
+      !Array.isArray(data.aircraft) ||
+      (feedTime != null && data.now / 1000 <= feedTime)
     )
       throw Error();
-    if (saved && !snapshot) {
-      tracks.clear();
-      current = null;
-      counter = 0;
-      saved = false;
-    }
     feedTime = data.now / 1000;
     for (const a of data.aircraft) {
       if (
+        !a ||
+        typeof a.id !== 'string' ||
         !/^[a-f0-9]{2,10}$/.test(a.id) ||
         ![a.lat, a.lon, a.gs, a.track, a.alt, a.age].every(Number.isFinite) ||
         a.gs <= 0 ||
@@ -54,7 +65,8 @@ function openLive(importCapture) {
       if (!tracks.has(a.id)) tracks.set(a.id, { number: ++counter, fixes: [], pending: [] });
       const tr = tracks.get(a.id),
         prev = tr.fixes.at(-1);
-      if (prev && t - prev.t < 0.25) continue;
+      // Rounded position ages can make a repeated report look slightly newer.
+      if (prev && (t - prev.t < 0.25 || (prev.lat === a.lat && prev.lon === a.lon))) continue;
       if (prev && t - prev.t > 45) {
         tr.forecastStart = t;
         tr.pending = [];
@@ -77,10 +89,22 @@ function openLive(importCapture) {
         vector: projectFlight(null, h, 30),
         neural: projectFlight(DATA.weights, h, 30),
       };
-      if (!snapshot && a.age <= 10) tr.pending.push(tr.forecast);
+      if (a.age <= 10) tr.pending.push(tr.forecast);
     }
     for (const [id, tr] of tracks) if (feedTime - tr.fixes.at(-1).t > 300) tracks.delete(id);
-    if (!active()) current = tracks.keys().next().value;
+    if (!active()) {
+      pinned = false;
+      current = tracks.keys().next().value;
+    }
+    // Until a replay is ready, prefer a track that keeps reporting. Never merge
+    // tracks, or move away from an explicit choice while it is still available.
+    if (!pinned && active()?.fixes.length < minimum) {
+      for (const [id, tr] of tracks) {
+        const best = active();
+        if (feedTime - tr.fixes.at(-1).t > 15) continue;
+        if (feedTime - best.fixes.at(-1).t > 15 || tr.fixes.length > best.fixes.length) current = id;
+      }
+    }
   }
   function plot(tr) {
     // Rotate into the latest ground track frame. Both axes use the same scale.
@@ -109,7 +133,7 @@ function openLive(importCapture) {
       <text x="362" y="28" fill="var(--amber)">○ Vector</text><text x="362" y="105" fill="var(--cyan)">● Neural</text></g></svg>`;
   }
   function details(tr) {
-    if (!tr) return '<p>No usable reports yet. Keep the feed connected to collect updates.</p>';
+    if (!tr) return feedTime ? '<p>No moving aircraft reported yet.</p>' : '';
     const last = tr.fixes.at(-1),
       f = tr.forecast,
       c = tr.check,
@@ -139,25 +163,44 @@ function openLive(importCapture) {
     ${tr.fixes.some((a, i) => i > 0 && a.t - tr.fixes[i - 1].t > 45) ? '<p>Capture interrupted. Earlier fixes remain available for replay. The predictor restarted after a gap longer than 45 s.</p>' : ''}
     <div class="cp-line"><span>Forecast separation at +30 s</span><b>${metres(distance(f.vector, f.neural))}</b></div>
     <p>Both forecasts start at the latest fix. Separation measures disagreement. The neural predictor uses ${tr.count} of up to four fixes.</p>
-    ${c ? `<div class="cp-line"><span>Vector error <b>${metres(c.vector)}</b></span><span>Neural error <b>${metres(c.neural)}</b></span></div><p>Last check at ${clock(c.t)}. Reference interpolated between fixes at most 20 s apart.</p>` : saved ? '' : '<p>Forecast checks appear after fresh fixes span a 30 s prediction.</p>'}
-    <div class="cp-line cp-bottom"><span>${n >= 6 ? Math.round(last.t - tr.fixes[0].t) + ' s captured' : n + ' / 6 fixes needed'}</span><button type="button" data-cp="open" ${n >= 6 ? '' : 'disabled'}>Open in simulator →</button></div>`;
+    ${c ? `<div class="cp-line"><span>Vector error <b>${metres(c.vector)}</b></span><span>Neural error <b>${metres(c.neural)}</b></span></div><p>Last check at ${clock(c.t)}. Reference interpolated between fixes at most 20 s apart.</p>` : ''}
+    <div class="cp-line cp-bottom"><div role="status">${n >= minimum ? n + ' fixes · ' + Math.round(last.t - tr.fixes[0].t) + ' s captured' : `${n} of ${minimum} fixes collected<progress aria-label="Capture progress" value="${n}" max="${minimum}"></progress>`}</div>
+    <button type="button" data-cp="open" ${n >= minimum ? '' : 'disabled'}>Open in simulator →</button></div>
+    ${session && feedTime - last.t > 20 ? '<p role="alert">This track has stopped updating. Choose a fresher track above.</p>' : ''}`;
+  }
+  function updateCountdown() {
+    const el = root.querySelector('#capture-next');
+    if (!el) return;
+    const seconds = Math.max(0, Math.ceil((due - Date.now()) / 1000));
+    el.textContent =
+      seconds > 120
+        ? 'Retry at ' + clock(due / 1000)
+        : seconds
+          ? (retries ? 'Retry in ' : 'Next update in ') + seconds + ' s'
+          : 'Requesting update…';
   }
   function draw() {
-    const status = saved
-      ? 'Saved snapshot'
-      : session
-        ? retries
-          ? 'Waiting to reconnect'
-          : 'Receiving reports'
-        : 'Capture paused';
-    root.innerHTML = `<div class="cp-line"><div><strong>${status}</strong><time>${clock(feedTime)}</time></div>
-      ${local ? '<button type="button" data-cp="toggle">' + (session ? 'Disconnect' : 'Connect live') + '</button>' : '<b>60 NM · SYD</b>'}</div>
+    const status = !session
+      ? 'Capture paused'
+      : retries
+        ? 'Waiting to reconnect'
+        : feedTime
+          ? 'Receiving reports'
+          : 'Connecting…';
+    root.innerHTML = `<div class="cp-line"><div><strong>${status}</strong>
+      ${feedTime ? '<time>' + clock(feedTime) + '</time>' : ''}</div>
+      <button type="button" data-cp="toggle">${session ? 'Disconnect' : 'Connect live'}</button></div>
+      ${session ? '<div class="cp-line"><span id="capture-next"></span><span>60 NM · SYD</span></div>' : ''}
       ${error ? '<p role="alert">' + error + '</p>' : ''}
       ${details(active())}
-      <p class="cp-help">${local ? 'Connect to request ADSB.lol updates about every 11 s within 60 NM of Sydney. Keep this window open to collect up to five minutes per track. The simulator resamples the captured fixes.' : 'This is a saved observation. To capture new reports, <a href="./radarline.mjs" download="radarline.mjs">download the Radarline receiver</a>. Run <code>node radarline.mjs</code> with Node 20 or newer, then open <a href="http://127.0.0.1:4173/" target="_blank" rel="noopener">127.0.0.1:4173</a>. Choose Live, then Connect live.'}</p>`;
+      <p class="cp-help">${session ? 'Keep this window open. Six fixes usually take about a minute.' : 'Reconnect to collect more fixes.'} Each track holds up to five minutes.</p>
+      <p class="cp-help">${local ? 'ADSB.lol via your local receiver.' : document.getElementById('avio-credit').innerHTML + ' · 100 requests per network per day.'}</p>
+      ${!local && error ? '<p class="cp-help">For an alternative feed, <a href="./radarline.mjs" download="radarline.mjs">download the ADSB.lol receiver</a>, run <code>node radarline.mjs</code> with Node 20+ and open <a href="http://127.0.0.1:4173/" target="_blank" rel="noopener">127.0.0.1:4173</a>.</p>' : ''}`;
+    updateCountdown();
   }
   function stop() {
     clearTimeout(timer);
+    clearInterval(countdown);
     session?.abort();
     session = null;
     retries = 0;
@@ -166,40 +209,61 @@ function openLive(importCapture) {
     stop();
     window.removeEventListener('pagehide', dispose);
   }
+  function connect() {
+    session = new AbortController();
+    countdown = setInterval(updateCountdown, 1000);
+    poll(session);
+  }
+  function schedule(token, delay) {
+    due = Date.now() + delay;
+    timer = setTimeout(() => poll(token), delay);
+  }
   async function poll(token) {
     if (!root.isConnected || !dialog.open) {
       dispose();
       return;
     }
+    if (Date.now() < nextAllowed) {
+      schedule(token, nextAllowed - Date.now());
+      return;
+    }
+    nextAllowed = Date.now() + pollMs;
     const request = new AbortController();
     const cancel = () => request.abort();
     token.signal.addEventListener('abort', cancel, { once: true });
     const timeout = setTimeout(cancel, 15000);
-    let retry = 30;
+    let retry = 30,
+      problem = 'Update interrupted.';
     try {
-      const res = await fetch('/api/live', {
+      const res = await fetch(local ? '/api/live' : browserFeed, {
         signal: request.signal,
         cache: 'no-store',
-        mode: 'same-origin',
+        mode: local ? 'same-origin' : 'cors',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
       });
+      if (session !== token) return;
       if (!res.ok) {
         retry = Math.max(30, Number(res.headers.get('retry-after')) || 0);
+        if (res.status === 429) problem = 'The feed has reached its request limit.';
+        nextAllowed = Date.now() + retry * 1000;
         throw Error();
       }
       const data = await res.json();
       if (session !== token) return;
-      intake(data);
+      intake(local ? data : normalizeFeed(data, identify));
       error = '';
       retries = 0;
-      timer = setTimeout(() => poll(token), 11000);
+      nextAllowed = Date.now() + pollMs;
+      schedule(token, pollMs);
     } catch {
       if (session !== token) return;
       if (++retries <= 2) {
-        error = 'Update interrupted. The last snapshot stays visible. Retrying in ' + retry + ' s.';
-        timer = setTimeout(() => poll(token), retry * 1000);
+        error = problem;
+        schedule(token, retry * 1000);
       } else {
         stop();
-        error = 'Capture paused after three failed updates. The last snapshot stays visible.';
+        error = problem + ' Capture paused after three failed updates.';
       }
     } finally {
       clearTimeout(timeout);
@@ -210,20 +274,18 @@ function openLive(importCapture) {
   root.onchange = (e) => {
     if (e.target.id === 'capture-track') {
       current = e.target.value;
+      pinned = true;
       draw();
     }
   };
   root.onclick = (e) => {
-    if (e.target.dataset.cp === 'toggle' && local) {
+    if (e.target.dataset.cp === 'toggle') {
       error = '';
       if (session) stop();
-      else {
-        session = new AbortController();
-        poll(session);
-      }
+      else connect();
       draw();
     }
-    if (e.target.dataset.cp === 'open' && active()?.fixes.length >= 6) {
+    if (e.target.dataset.cp === 'open' && active()?.fixes.length >= minimum) {
       const arr = active().fixes,
         t0 = arr[0].t;
       dispose();
@@ -231,6 +293,7 @@ function openLive(importCapture) {
       importCapture({
         name: 'Sydney live capture',
         kind: 'capture',
+        source: local ? 'adsb.lol' : 'avio',
         startUTC: new Date(t0 * 1000).toISOString(),
         truth: arr.map((a) => [+(a.t - t0).toFixed(3), a.lat, a.lon, a.gs, a.track]),
       });
@@ -238,7 +301,7 @@ function openLive(importCapture) {
   };
   dialog.addEventListener('close', dispose, { once: true });
   window.addEventListener('pagehide', dispose);
-  intake(DATA.live, true);
+  connect();
   draw();
 }
 

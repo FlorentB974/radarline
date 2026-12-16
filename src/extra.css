@@ -92,6 +92,27 @@ tbody tr:hover {
   padding: 15px 20px;
   border-top: 1px solid var(--line);
 }
+#resources > .hint {
+  margin: 0;
+  padding: 12px 16px;
+}
+#resources [role='status'] {
+  color: var(--ink);
+  margin-bottom: 6px;
+}
+#resources [data-time] {
+  display: block;
+  position: relative;
+}
+#resources [data-time]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -5px;
+  width: var(--share, 0);
+  height: 2px;
+  background: var(--cyan);
+}
 .archivebody {
   padding: 18px 20px 22px;
 }

@@ -3,6 +3,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 
 import { createServer } from 'node:http';
 import { setDefaultResultOrder } from 'node:dns';
+import { normalizeFeed } from '../src/feed.js';
 
 // Prefer IPv4 on networks advertising an unreachable IPv6 route.
 setDefaultResultOrder('ipv4first');
@@ -18,30 +19,7 @@ const origin = 'http://' + authority;
 const source = 'https://api.adsb.lol/v2/point/-33.95/151.17/60';
 const secret = randomBytes(32); // Stable within one local server session.
 
-function normalize({ now, ac }) {
-  if (!Number.isFinite(now) || now < 1e12 || !Array.isArray(ac)) throw new Error('Invalid feed.');
-  const aircraft = [];
-  for (const a of ac) {
-    if (!a || typeof a.hex !== 'string' || !/^~?[a-f0-9]{6}$/i.test(a.hex) || a.alt_baro === 'ground')
-      continue;
-    const { lat, lon, gs, track, seen_pos: age } = a;
-    const alt = Number.isFinite(a.alt_baro) ? a.alt_baro : a.alt_geom;
-    if (
-      ![lat, lon, gs, track, age, alt].every(Number.isFinite) ||
-      Math.abs(lat) > 90 ||
-      Math.abs(lon) > 180 ||
-      gs <= 0 ||
-      track < 0 ||
-      track > 360 ||
-      age < 0 ||
-      age > 60
-    )
-      continue;
-    const id = createHmac('sha256', secret).update(a.hex.toLowerCase()).digest('hex').slice(0, 10);
-    aircraft.push({ id, lat, lon, gs, track: track % 360, alt, age });
-  }
-  return JSON.stringify({ now: Math.round(now), aircraft });
-}
+const identify = (hex) => createHmac('sha256', secret).update(hex).digest('hex').slice(0, 10);
 
 let cached,
   pending,
@@ -61,7 +39,7 @@ async function refresh() {
       await response.body?.cancel();
       throw new Error('Feed unavailable.');
     }
-    cached = normalize(await response.json());
+    cached = JSON.stringify(normalizeFeed(await response.json(), identify));
     nextAttempt = Date.now() + 10000;
     failures = 0;
   } catch (error) {
@@ -72,6 +50,8 @@ async function refresh() {
 }
 
 export function startReceiver(page) {
+  // A static site can also run on localhost. Only this server supplies /api/live.
+  const html = page.toString().replace('<body>', '<body data-receiver>');
   return createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -86,7 +66,7 @@ export function startReceiver(page) {
     if (req.method !== 'GET') return send(405, 'GET only.');
     const path = req.url.split('?')[0];
     if (path === '/' || path === '/index.html') {
-      return send(200, page, 'text/html');
+      return send(200, html, 'text/html');
     }
     if (req.url !== '/api/live') return send(404, 'Not found.');
     const site = req.headers['sec-fetch-site'];

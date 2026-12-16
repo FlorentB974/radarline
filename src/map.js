@@ -78,7 +78,14 @@ function fitCamera(w, h) {
     w * 0.515 + state.x + (x - cx) * scale,
     h * 0.526 + state.y + (y - cy) * scale,
   ];
-  cam = { scale, project, cx, cy, w, h };
+  // The route samples stay put until the camera moves. Only the fractional
+  // playhead positions need a new Mercator projection on each frame.
+  const projected = new WeakMap();
+  const locate = (p) => {
+    if (!projected.has(p)) projected.set(p, project(...merc(p.lat, p.lon)));
+    return projected.get(p);
+  };
+  cam = { scale, project, locate, cx, cy, w, h };
 }
 function buildMap() {
   if (!$('#land')) return;
@@ -226,21 +233,22 @@ function buildMap() {
   );
   text(g, 20, h - 35, nm + ' NM', '#c7d9ea', 10, 550, 'left', true);
 }
+let silhouette;
 function plane(g, x, y, heading, fill, size = 1) {
   g.save();
   g.translate(x, y);
   g.rotate((heading * Math.PI) / 180);
   g.scale(size, size);
-  const a = new Path2D(
+  silhouette ??= new Path2D(
     'M0 -15 Q2 -14 2 -10 L2 -3 L13 4 L13 6 L2 3 L1.5 10 L5 12 L5 14 L0 12.5 L-5 14 L-5 12 L-1.5 10 L-2 3 L-13 6 L-13 4 L-2 -3 L-2 -10 Q-2 -14 0 -15Z',
   );
   g.shadowColor = '#061525';
   g.shadowBlur = 6;
   g.strokeStyle = '#081c31';
   g.lineWidth = 2.6;
-  g.stroke(a);
+  g.stroke(silhouette);
   g.fillStyle = fill;
-  g.fill(a);
+  g.fill(silhouette);
   g.restore();
 }
 

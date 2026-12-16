@@ -1,5 +1,6 @@
 import { $, icon } from './icons.js';
 import { DATA, Simulator } from './models.js';
+import { indexAt } from './playback.js';
 
 const methods = {
   plain: 'Ground vector',
@@ -34,10 +35,16 @@ const segments = [
 const { clamp } = Simulator;
 const pad = (n) => String(Math.floor(n)).padStart(2, '0'),
   duration = (t) => pad(t / 60) + ':' + pad(t % 60);
-const number = (v, p = 0) =>
-  Number.isFinite(v)
-    ? v.toLocaleString('en-AU', { minimumFractionDigits: p, maximumFractionDigits: p })
-    : '—';
+const formats = new Map();
+function number(v, p = 0) {
+  if (!Number.isFinite(v)) return '—';
+  if (!formats.has(p))
+    formats.set(
+      p,
+      new Intl.NumberFormat('en-AU', { minimumFractionDigits: p, maximumFractionDigits: p }),
+    );
+  return formats.get(p).format(v);
+}
 const unit = (v, u, p = 0) => (Number.isFinite(v) ? number(v, p) + (u === '°' ? '' : ' ') + u : '—');
 const meters = (x) =>
   Number.isFinite(x) ? (x >= 1000 ? unit(x / 1000, 'km', 2) : unit(x, 'm', x < 10 ? 1 : 0)) : '—';
@@ -138,14 +145,7 @@ const now = (i) => runs[i].rows[current],
   ref = () => data.ref[current];
 function align(t) {
   state.t = clamp(t, 0, end());
-  let j = 0,
-    k = data.times.length - 1;
-  while (j < k) {
-    const h = (j + k) >> 1;
-    if (data.times[h] < state.t) j = h + 1;
-    else k = h;
-  }
-  current = j && state.t - data.times[j - 1] < data.times[j] - state.t ? j - 1 : j;
+  current = indexAt(data.ref, state.t);
 }
 function resetMap() {
   state.zoom = 1;

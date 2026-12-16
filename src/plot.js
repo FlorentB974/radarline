@@ -1,5 +1,5 @@
 import { $, icon } from './icons.js';
-import { cam, context, path, dot, text, merc, plane } from './map.js';
+import { cam, context, path, dot, text, plane } from './map.js';
 import {
   state,
   data,
@@ -20,8 +20,12 @@ import {
   methodName,
 } from './app.js';
 import { drawInspector } from './views.js';
+import { playbackRow, recordedAt } from './playback.js';
 
-const xy = (p) => cam.project(...merc(p.lat, p.lon));
+function playbackFrame() {
+  const reference = recordedAt(data.raw, state.t);
+  return { reference, rows: runs.map((run) => playbackRow(run, current, reference)) };
+}
 
 function annotation(g, p, label, i, x, y) {
   const [a, b] = p,
@@ -47,10 +51,10 @@ function annotation(g, p, label, i, x, y) {
   g.stroke();
   text(g, left + width / 2, top + 13, label, clr, 11.6, 620, 'center', true);
 }
-function drawMap() {
+function drawMap({ reference: r, rows } = playbackFrame()) {
   if (!$('#route') || !cam.project) return;
   const [g, w, h] = context('route'),
-    r = ref(),
+    xy = cam.locate,
     t = r.t,
     src = xy(r),
     [x, y] = src;
@@ -91,6 +95,7 @@ function drawMap() {
       pts.push(coord);
       last = p;
     }
+    if (last && last.t < t && rows[i].position) pts.push(xy(rows[i].position));
     line();
     for (const f of run.fixes) {
       if (f.poll > t + run.delay || f.t > t) break;
@@ -107,7 +112,7 @@ function drawMap() {
     path(g, pts, '#f4faf9', 1.5, [3, 6]);
     dot(g, ...pts[0], 4, '#0c1721', '#e8f4ff', 1.8);
   }
-  const positions = [0, 1].map((i) => now(i).position && xy(now(i).position));
+  const positions = rows.map((row) => row.position && xy(row.position));
   for (const i of [1, 0]) {
     const p = positions[i];
     if (!p || !state.shown[i]) continue;
@@ -117,7 +122,7 @@ function drawMap() {
     dot(g, ...p, 8, palette[i] + '40');
     dot(g, ...p, 4.6, palette[i], '#09151e', 1.5);
     if ((!state.shown[2] || dist > 29) && w > 450)
-      plane(g, a, b, now(i).position.track, palette[i], 0.86);
+      plane(g, a, b, rows[i].position.track, palette[i], 0.86);
   }
   if (state.shown[2]) {
     dot(g, x, y, 20, '#c4f5ff15', '#dbf3ff52', 1);
@@ -131,7 +136,7 @@ function drawMap() {
     let shift = i === 0 ? -56 : 26;
     if (b + shift < 55 && i === 0) shift = 22;
     if (b + shift > h - 48 && i === 1) shift = -60;
-    const label = letters[i] + '  ' + meters(now(i).err);
+    const label = letters[i] + '  ' + meters(rows[i].err);
     if (a >= 0 && b >= 0 && a <= w && b <= h)
       annotation(g, p, label, i, a + (left ? -label.length * 7.2 - 45 : 27), b + shift);
   }
@@ -162,11 +167,8 @@ function chartX(el, x) {
   const rect = el.getBoundingClientRect();
   return clamp((x - rect.left - 6) / (rect.width - 66), 0, 1) * end();
 }
-function drawPlot(key) {
-  const el = $('#' + key);
-  if (!el) return;
-  const [g, w, h] = context(key),
-    x = (t) => 6 + ((w - 66) * t) / end(),
+function drawSeries(g, w, h, key) {
+  const x = (t) => 6 + ((w - 66) * t) / end(),
     H = h - (key === 'track' ? 23 : 7),
     top = 9;
   const indices = [2, 1, 0].filter((i) => state.shown[i] && (key !== 'err' || i !== 2));
@@ -185,7 +187,6 @@ function drawPlot(key) {
     hi = Math.max(lo + 50, Math.ceil(Math.max(...vals) / 50) * 50);
   }
   const y = (v) => H - ((H - top) * (v - lo)) / (hi - lo);
-  const cursor = x(data.times[current]);
   if (state.gap.length > 0) {
     g.fillStyle = '#ffc17a15';
     g.fillRect(
@@ -267,6 +268,35 @@ function drawPlot(key) {
     }
     finish();
   }
+  return { x, y, H, indices };
+}
+
+// Only the cursor and readings move during playback. Cache the static traces
+// until a full render (settings, layers, resize, etc.) replaces them.
+const plots = new WeakMap();
+function drawPlot(key, frame, advancing) {
+  const el = $('#' + key);
+  if (!el) return;
+  const [g, w, h] = context(key);
+  if (!el.width || !el.height) return;
+  let plot = plots.get(el);
+  if (!advancing || !plot || plot.canvas.width !== el.width || plot.canvas.height !== el.height) {
+    const canvas = plot?.canvas ?? document.createElement('canvas');
+    canvas.width = el.width;
+    canvas.height = el.height;
+    const background = canvas.getContext('2d');
+    background.setTransform(g.getTransform());
+    plot = { canvas, ...drawSeries(background, w, h, key) };
+    plots.set(el, plot);
+  }
+  g.drawImage(plot.canvas, 0, 0, w, h);
+  const { x, y, H, indices } = plot,
+    cursor = x(state.t);
+  const reading = (i) => {
+    if (i === 2) return frame.reference[key];
+    const row = frame.rows[i];
+    return key === 'err' ? row.err : row.position?.[key];
+  };
   path(
     g,
     [
@@ -277,38 +307,47 @@ function drawPlot(key) {
     1,
   );
   for (const i of indices) {
-    const v = valueAt(i, current, key);
+    const v = reading(i);
     if (v != null) dot(g, cursor, y(v), 3.6, palette[i], '#111b24', 1.3);
   }
-  $('#v' + key).innerHTML = [0, 1, 2]
+  const readings = [0, 1, 2]
     .filter((i) => i !== 2 || key !== 'err')
     .map((i) => {
-      const v = valueAt(i, current, key);
+      const v = reading(i);
       return `<b class="c${i}">${i === 2 ? 'R' : letters[i]} <span>${state.shown[i] && v != null ? (key === 'err' ? meters(v) : key === 'track' ? number(v, 1) + '°' : number(v, 1)) : '—'}</span></b>`;
     })
     .join('');
+  if (readings !== plot.readings) {
+    $('#v' + key).innerHTML = readings;
+    plot.readings = readings;
+  }
 }
-function tick() {
-  const r = ref(),
-    t = r.t;
+function tick({ advancing = false, sampleChanged = true } = {}) {
+  if (state.view === 'C') return;
+  const frame = state.view === 'A' ? playbackFrame() : { reference: ref(), rows: [now(0), now(1)] };
+  if (state.view === 'A') drawMap(frame);
+  for (const key of ['err', 'gs', 'track']) drawPlot(key, frame, advancing);
   if ($('#seek')) {
     $('#seek').value = state.t;
     $('#seek').style.setProperty('--fill', (state.t * 100) / end() + '%');
-    $('#playtime').textContent = duration(state.t);
+    const time = duration(state.t);
+    if ($('#playtime').textContent !== time) $('#playtime').textContent = time;
   }
   if (state.view === 'A') {
-    $('#utc').innerHTML = icon('clock', 14) + utc(F(), t);
-    $('#gsh').innerHTML = icon('speed', 16) + unit(r.gs, 'kt');
-    $('#trkh').innerHTML = icon('direction', 15) + unit(r.track, '°', 1) + ' TRK';
+    const r = frame.reference;
+    const hud = (el, name, size, value) => {
+      if (el.textContent !== value) el.innerHTML = icon(name, size) + value;
+    };
+    hud($('#utc'), 'clock', 14, utc(F(), r.t));
+    hud($('#gsh'), 'speed', 16, unit(r.gs, 'kt'));
+    hud($('#trkh'), 'direction', 15, unit(r.track, '°', 1) + ' TRK');
     for (const i of [0, 1]) {
-      const v = now(i),
+      const v = frame.rows[i],
         el = $('#phase' + i);
-      el.textContent = methodName[v.method];
+      if (el.textContent !== methodName[v.method]) el.textContent = methodName[v.method];
       el.classList.toggle('lost', !v.position);
     }
-    drawMap();
-  } else if (state.view === 'B') drawInspector();
-  if (state.view !== 'C') for (const key of ['err', 'gs', 'track']) drawPlot(key);
+  } else if (sampleChanged) drawInspector();
 }
 
 export { tick, chartX, drawMap };

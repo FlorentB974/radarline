@@ -10,6 +10,8 @@ Choose **Experiments → Buffer on vs off**. Both runs use the hybrid tracker wi
 
 In **Analysis**, select **Parameter sweep → Buffer**. Each row recomputes both runs on the selected recording. Select a row to apply its delay. Compare coverage alongside error, particularly if you enable an outage. The CSV export includes the input settings and each estimate.
 
+Choose **Analysis → Resource usage → Measure** to compare all five algorithms on your device. Radarline pauses playback and gives every algorithm the current recording, Run A’s settings and the same outage. Replay time includes estimation and scoring and excludes drawing. The table reports the median of five timed trials after warmup. Results and weights are estimates in KiB, counting each numeric value as eight bytes. Actual browser memory also includes shared inputs, temporary allocations and object overhead.
+
 ## Tracker implementations
 
 | Method | Source | Interactive guide |
@@ -36,18 +38,23 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). Use `npm run dev` to rebuild and 
 
 ## Live traffic
 
-The [standalone receiver](https://florentb974.github.io/radarline/radarline.mjs) includes the site and needs no npm installation. Run `node radarline.mjs`, open the local address above and choose **Live → Connect live**. The static site shows a dated Sydney snapshot until you run the receiver locally.
+Choose **Live** to start collecting aircraft within 60 NM of Sydney. Keep the dialog open for about a minute. **Open in simulator** becomes available after six distinct observations of one aircraft. Choose a specific track to keep it selected, or let Radarline follow an active track until it is ready. Each track holds up to five minutes of observations. Disconnecting pauses collection. Closing the dialog stops it and discards any unimported tracks.
 
-The receiver requests public [ADSB.lol](https://www.adsb.lol/docs/open-data/api/) reports within 60 NM of Sydney, roughly 11 seconds after each successful update. It replaces aircraft addresses with per-session identifiers. Capture stops when you close the dialog. After six distinct observations, **Open in simulator** imports the track. A longer capture provides more reference points. Changes to simulated polling never increase the upstream request rate.
+The static site requests [AvioADSB](https://avioadsb.org/docs/api) directly from your browser. Anonymous access allows 100 requests per network per UTC day for personal projects, education and research. Data: [AvioADSB](https://avioadsb.org) ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)). Radarline filters and resamples the reports. See the [terms](https://avioadsb.org/terms) for commercial use.
+
+For [ADSB.lol](https://www.adsb.lol/docs/open-data/api/) instead, use `npm start` after building or download the [standalone receiver](https://florentb974.github.io/radarline/radarline.mjs), which needs no npm installation. Run `node radarline.mjs`, visit [127.0.0.1:4173](http://127.0.0.1:4173/) and choose **Live**.
+
+Both feeds use per-session track identifiers. Radarline waits 11 seconds after each successful update and honours feed retry delays. Changing simulated polling has no effect on network traffic.
 
 ## Reading the results
 
 - A buffer of B seconds lets the estimator use reports received by flight time t + B. Faster polls may repeat the same observation. The forward predictor ignores fixes measured after t.
 - Every fourth fix starting with the third, excluding the endpoints, is withheld from both runs. Scores use those original timestamps. The playhead interpolates between measured positions. ADS-B positions have their own measurement error.
+- Aircraft and chart cursors move on every animation frame. A forecast follows its last velocity for the fraction of a second before a correction. The new estimate appears when the poll arrives. Display interpolation leaves scores and CSV samples unchanged.
 - Paired RMSE compares only timestamps when both methods returned a position. Coverage counts the fraction of test times with estimates. Ground track measures movement over Earth and may differ from aircraft heading.
 - The archived benchmarks cover 832 windows from 106 Australian aircraft. They include waypoint publication rules. Interactive runs estimate each position directly. The networks use fixed weights during replay.
 - The seven clips and local captures are for study only. Map extracts cover the example regions. Radarline is unsuitable for navigation.
 
 ## Data and attribution
 
-Aircraft data © [ADSB.lol](https://www.adsb.lol/), including the [11 December 2026 archive](https://github.com/adsblol/globe_history_2026/releases/tag/v2026.12.11-planes-readsb-prod-0). Australian training included separate aircraft recorded on 10 December. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/). The aircraft and map data extracts are included under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). DM Sans is distributed under the [SIL Open Font License](./assets/OFL.txt).
+Bundled recordings and local receiver data © [ADSB.lol](https://www.adsb.lol/), including the [11 December 2026 archive](https://github.com/adsblol/globe_history_2026/releases/tag/v2026.12.11-planes-readsb-prod-0). Australian training included separate aircraft recorded on 10 December. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), via [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/). The bundled aircraft and map data extracts are included under [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). DM Sans is distributed under the [SIL Open Font License](./assets/OFL.txt).

@@ -34,6 +34,7 @@ import {
   explanations,
 } from './views.js';
 import { sweepData, startSweep } from './sweep.js';
+import { measureResources } from './resource-panel.js';
 import { openLive } from './live.js';
 import { codeFiles, methodForFile, copySource, saveSource } from './source.js';
 
@@ -65,7 +66,7 @@ function play() {
     const old = current;
     align(state.t + (state.speed * clamp(ms - last, 0, 200)) / 1000);
     last = ms;
-    if (old !== current || state.t >= end()) tick();
+    tick({ advancing: true, sampleChanged: old !== current || state.t >= end() });
     if (state.t >= end()) return pause();
     animation = requestAnimationFrame(next);
   }
@@ -78,6 +79,8 @@ function updateView() {
 }
 function render() {
   document.body.style.overflow = '';
+  $('#recording-credit').hidden = F().source === 'avio';
+  $('#avio-credit').hidden = F().source !== 'avio';
   nav();
   $('#top').innerHTML = topBar();
   $('#stage').innerHTML = { A: simulatorView, B: analysisView, C: algorithmsView }[state.view]();
@@ -151,7 +154,7 @@ function followLocation() {
 }
 function importCapture(f) {
   DATA.flights.push(f);
-  setup(DATA.flights.length - 1);
+  setup(DATA.flights.length - 1, 0);
   change('A');
 }
 function flush() {
@@ -213,6 +216,7 @@ function applyGuide() {
   change('A');
 }
 function download() {
+  const avio = F().source === 'avio';
   const header = [
     'recording',
     'utc',
@@ -243,7 +247,9 @@ function download() {
     'track_deg',
     'error_m',
   ];
-  const csv = [[...header, ...letters.flatMap((l) => names.map((n) => l + '_' + n))]];
+  const columns = [...header, ...letters.flatMap((l) => names.map((n) => l + '_' + n))];
+  if (avio) columns.push('data_source', 'license', 'modifications');
+  const csv = [columns];
   data.ref.forEach((p, j) =>
     csv.push([
       F().name,
@@ -279,6 +285,13 @@ function download() {
           q.err,
         ];
       }),
+      ...(avio
+        ? [
+            'AvioADSB https://avioadsb.org',
+            'CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/',
+            'Filtered and resampled',
+          ]
+        : []),
     ]),
   );
   const blob = new Blob([csv.map((row) => row.join(',')).join('\r\n')], { type: 'text/csv' });
@@ -360,6 +373,10 @@ function clicked(e) {
     return tick();
   }
   if (d.sweep) return startSweep(d.sweep);
+  if (a === 'measure') {
+    pause();
+    return measureResources(b);
+  }
   if (d.apply != null) {
     state.configs = sweepData[+d.apply].configs.map((c) => ({ ...c }));
     solve();

@@ -25,6 +25,7 @@ import {
 } from './app.js';
 import { labNotes } from './notes.js';
 import { sweepPanel } from './sweep.js';
+import { resourcePanel } from './resource-panel.js';
 import { methodFiles, sourceView } from './source.js';
 
 function table(head, rows) {
@@ -114,6 +115,7 @@ function analysisView() {
   return `<div class="between pageTitle"><h1>Run analysis</h1><button class="softbtn" data-view="A">${icon('settings', 15)}Edit settings</button></div>
  <div class="analysis"><div class="maincol"><section class="panel"><div id="inspector"></div>${transport()}</section>${telemetry()}<section class="panel" id="sweep">${sweepPanel()}</section></div>
  <div class="maincol"><section class="panel"><div class="ph"><h2>Whole clip</h2><button class="tertiary" data-do="scorehelp">About scores ${icon('info', 15)}</button></div>${compareTable()}<p class="hint note">Paired RMSE uses only timestamps where both trackers returned a position. Other scores use each tracker’s available estimates.</p></section>
+ ${resourcePanel(table)}
  <section class="panel" id="archive">${archive()}</section></div></div>`;
 }
 function diagram(k) {
@@ -211,8 +213,8 @@ const explanations = {
     `<h3>Replay inputs</h3><p>Seven Australian tracks from the <a href="https://github.com/adsblol/globe_history_2026/releases/tag/v2026.12.11-planes-readsb-prod-0" target="_blank" rel="noopener">ADSB.lol archive</a> for 11 December 2026 UTC. Each poll returns the most recent input position. Repeated timestamps add no movement history. Hollow circles show the sampled fixes, and dotted jumps mark corrections.</p>
  <h3>Two different clocks</h3><p>Polling controls how often a run requests a position. A buffer of B seconds lets it use reports received through flight time t + B. The two runs share a flight clock, even when one would arrive later. Reports end with the clip. Extra delay beyond the last useful report may have no effect.</p>
  <h3>Simulation and benchmarks</h3><p>The browser computes direct estimates with the filter and trained network kernels. The historical benchmarks also include immutable waypoints and scheduling, which can change error. The networks use fixed weights learned from historical flights, including separate Australian aircraft on 10 December. Nothing trains while you experiment.</p>
- <h3>Live capture</h3><p>The optional local relay uses the <a href="https://www.adsb.lol/docs/open-data/api/" target="_blank" rel="noopener">ADSB.lol API</a>. Imported captures are resampled by fix time. Polling faster than the capture cadence repeats positions. Timing changes in the simulator never increase network traffic.</p>
- <h3>Source</h3><p><a target="_blank" rel="noopener" href="https://github.com/FlorentB974/radarline/tree/main/algorithms">Radarline algorithms on GitHub</a></p><h3>Attribution</h3><p>Aircraft data © ADSB.lol. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, via OpenFreeMap and OpenMapTiles. Data extracts are included under ODbL 1.0. DM Sans uses the SIL Open Font License.</p>`,
+ <h3>Live capture</h3><p>The website uses <a href="https://avioadsb.org/docs/api" target="_blank" rel="noopener">AvioADSB</a> for personal use, education and research. The local receiver uses the <a href="https://www.adsb.lol/docs/open-data/api/" target="_blank" rel="noopener">ADSB.lol API</a>. Imported captures are resampled by fix time. Polling faster than the capture cadence repeats positions. Timing changes in the simulator never increase network traffic.</p>
+ <h3>Source</h3><p><a target="_blank" rel="noopener" href="https://github.com/FlorentB974/radarline/tree/main/algorithms">Radarline algorithms on GitHub</a></p><h3>Attribution</h3><p>Website live data: <a href="https://avioadsb.org" target="_blank" rel="noopener">AvioADSB</a> (<a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener">CC BY-NC 4.0</a>), filtered and resampled. Recordings and local receiver data © ADSB.lol. Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>, via OpenFreeMap and OpenMapTiles. Bundled data extracts are included under ODbL 1.0. DM Sans uses the SIL Open Font License.</p>`,
   ],
 };
 

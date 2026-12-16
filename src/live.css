@@ -91,6 +91,17 @@
   padding-top: 14px;
   margin-top: 4px;
 }
+#capture progress {
+  display: block;
+  width: 160px;
+  height: 6px;
+  accent-color: var(--cyan);
+  margin-top: 5px;
+}
+#capture-next {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
 #capture a {
   color: var(--cyan);
 }
