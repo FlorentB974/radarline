@@ -1,0 +1,21 @@
+{
+  "name": "radarline",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Compare ADS-B estimators across polling intervals, playback delays and outages.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/serve.mjs",
+    "dev": "npm run build && npm start",
+    "test": "node --test",
+    "check": "npm test && npm run build"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1",
+    "prettier": "3.9.6"
+  }
+}

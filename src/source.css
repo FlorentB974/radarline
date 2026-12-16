@@ -1,0 +1,134 @@
+.readCode {
+  color: var(--cyan);
+  font-size: 13px;
+  margin: 0 0 25px;
+  gap: 9px;
+}
+.readCode code {
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+.docs .sourceLink {
+  color: var(--cyan);
+  font-size: 13px;
+}
+.docs.files {
+  gap: 24px;
+  max-width: none;
+  grid-template-columns: 242px minmax(0, 1fr);
+}
+.docs.files aside button svg,
+.docs aside button.sourceLink svg {
+  margin-left: 0;
+}
+.docs.files aside button span {
+  font: 13px var(--mono);
+  color: inherit;
+}
+.docs.files aside button {
+  padding: 11px 13px;
+}
+.docs.files aside h4 {
+  margin: 20px 10px 10px;
+}
+.docs.files aside h4:first-child {
+  margin-top: 12px;
+}
+.file .ph {
+  font: 13px var(--mono);
+  padding: 14px 20px;
+  height: auto;
+  min-height: 56px;
+  flex-wrap: wrap;
+}
+.file .ph span,
+.fileinfo {
+  color: var(--muted);
+}
+.file-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  font:
+    13px DM,
+    sans-serif;
+}
+.file-actions a {
+  text-decoration: none;
+}
+.fileinfo {
+  padding: 12px 20px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.file pre {
+  margin: 0;
+  background: #0b141d;
+  max-height: 70vh;
+  overflow: auto;
+  padding: 15px 0;
+  counter-reset: line;
+  tab-size: 2;
+}
+.file pre code {
+  font: 13px/1.68 var(--mono);
+  letter-spacing: 0;
+  color: #dce8f5;
+}
+.sourceline:before {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  content: counter(line);
+  counter-increment: line;
+  user-select: none;
+  text-align: right;
+  width: 3.1em;
+  margin-right: 1.4em;
+  padding-right: 1em;
+  color: #74899a;
+  background: #0b141d;
+  border-right: 1px solid var(--line);
+}
+.syntax-comment {
+  color: #8ca0b5;
+}
+.syntax-string {
+  color: #a9dfab;
+}
+.syntax-number {
+  color: var(--amber);
+}
+.syntax-keyword {
+  color: #75dbe0;
+}
+@media (max-width: 1000px) {
+  .docs.files {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+}
+@media (max-width: 600px) {
+  .file .ph {
+    padding: 14px;
+  }
+  .file pre code {
+    font-size: 12px;
+  }
+  .files .pageTitle h1 {
+    font-size: 20px;
+  }
+  .file pre {
+    max-height: 65vh;
+  }
+  .files aside {
+    scrollbar-width: thin;
+  }
+  .sourceline:before {
+    width: 2.5em;
+    margin-right: 1em;
+  }
+  .readCode {
+    flex-wrap: wrap;
+  }
+}
